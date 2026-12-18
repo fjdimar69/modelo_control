@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import List, Optional
 
-from market.candle import Candle
+from common import Candle
 from market.position import Position
 from market.price import Price
 

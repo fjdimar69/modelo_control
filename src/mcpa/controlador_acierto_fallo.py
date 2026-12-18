@@ -5,7 +5,7 @@ from typing import Dict, List, Optional, Tuple
 from lp_model.differences_solver import DifferencesSolver
 from lp_model.resultado import ProblemaSolver, ResultadoSolver
 from lp_model.solver_estrategia import SolverEstrategia
-from market.candle import Candle
+from common import Candle
 from mcpa.adaptador_lp import AdaptadorLP
 from mcpa.controlador import ControladorMPC
 from mcpa.estado import EstadoControlador, Price

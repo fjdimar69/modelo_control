@@ -8,7 +8,7 @@ from drawing.predictor_drawing import PredictorDrawing
 from lp_model.differences_solver import DifferencesSolver
 from lp_model.resultado import ProblemaSolver, ResultadoSolver
 from lp_model.solver_estrategia import SolverEstrategia
-from market.candle import Candle
+from common import Candle
 from market.market import Market
 from mcpa.adaptador_lp import AdaptadorLP
 from mcpa.estado import EstadoControlador, Price

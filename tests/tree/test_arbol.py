@@ -1,6 +1,6 @@
 """Pruebas de las estructuras base. Ejecutar desde la raíz del proyecto:
 
-    python -m unittest -v tests.test_arbol
+    python -m unittest discover -s tests/tree -p test_arbol.py -v
 
 No requieren OR-Tools, Market ni el módulo Price concreto del proyecto.
 """
@@ -9,10 +9,10 @@ import unittest
 from dataclasses import dataclass
 from decimal import Decimal
 
-from common.arbol import Arbol
-from common.camino import Camino
-from common.nodo import Nodo
-from common.rama import Rama
+from tree.arbol import Arbol
+from tree.camino import Camino
+from tree.nodo import Nodo
+from tree.rama import Rama
 
 
 @dataclass(frozen=True)

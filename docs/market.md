@@ -4,18 +4,18 @@ Documentación de la implementación local para [SPEC-003](../specs/003-market/s
 
 ## 1. Finalidad, límites e inventario
 
-`market` modela posiciones Forex y su valoración con cotizaciones suministradas por el llamador. Gestiona aperturas y cierres inmediatos, no obtiene precios ni simula por sí mismo velas, órdenes diferidas o un broker real. En el estado local inspeccionado **no se puede importar normalmente el paquete**: su inicializador aún importa el módulo eliminado `market.candle`. Las secciones de comportamiento describen el código existente, no una ejecución satisfactoria del paquete.
+`market` modela posiciones Forex y su valoración con cotizaciones suministradas por el llamador. Gestiona aperturas y cierres inmediatos, no obtiene precios ni simula por sí mismo velas, órdenes diferidas o un broker real. El paquete se importa cuando `src/` está en la ruta de Python; la configuración de Pylance añade esa ruta en el workspace, y los comandos de terminal usan `PYTHONPATH=src`.
 
 | Módulo | Responsabilidad y dependencias directas |
 |---|---|
-| [`__init__.py`](../src/market/__init__.py#L1) | Intenta reexportar `Price`, `Candle`, `PartialClose`, `Position`, `Buy`, `Sell`, `Market`; la importación de `Candle` falla antes de completar la inicialización. No define `__all__` ni reexporta `MagnitudesMarket`. |
+| [`__init__.py`](../src/market/__init__.py#L1) | Reexporta `Price`, `PartialClose`, `Position`, `Buy`, `Sell` y `Market`; no reexporta `Candle`, no define `__all__` ni reexporta `MagnitudesMarket`. |
 | [`price.py`](../src/market/price.py#L1) | `Price`, subclase de `common.price.Price`; `Decimal`. |
 | [`partial_close.py`](../src/market/partial_close.py#L1) | Registro `PartialClose`; anotaciones `Decimal` y `datetime`. |
 | [`position.py`](../src/market/position.py#L1) | `Position` abstracta, cálculo de lotes y constante `_PIP_SIZE`; `ABC`, `Decimal`, `datetime`, `PartialClose`, `Price`. |
 | [`buy.py`](../src/market/buy.py#L1), [`sell.py`](../src/market/sell.py#L1) | Especializaciones `Buy` y `Sell`; dependen de `Position`, `_PIP_SIZE` y `Price`. |
 | [`market.py`](../src/market/market.py#L1) | `Market` y dataclass `MagnitudesMarket`; depende de ambas posiciones, `PartialClose`, `Price`, `Decimal`, `datetime` y `dataclasses`. `MagnitudesMarket` está definida en este módulo, no publicada por el inicializador. |
 
-La inicialización de [`common`](../src/common/__init__.py#L1) carga también `common.Candle`, que importa `pandas`. Las anotaciones son orientativas: no constituyen una validación automática.
+`common.Candle` es la clase única de vela y depende de `common.Price` y `datetime`, no de pandas ni de `market`. Las anotaciones son orientativas: no constituyen una validación automática.
 
 ## 2. Arquitectura y clases
 
@@ -71,16 +71,16 @@ classDiagram
     Market ..> MagnitudesMarket : crea snapshot
     Market ..> MarketPrice : cotización
     class CommonCandle {
-      +time
-      +open
-      +high
-      +low
-      +close
-      +volume
+      +timestamp
+      +open: Price
+      +high: Price
+      +low: Price
+      +close: Price
+      +volume: float
     }
 ```
 
-`CommonCandle` representa [`common.Candle`](../src/common/candle.py#L5); no es componente de `Market` ni una subclase de las demás clases del diagrama. El índice y las listas contienen referencias a las mismas posiciones, no copias profundas.
+`CommonCandle` representa [`common.Candle`](../src/common/candle.py#L6); no es componente de `Market` ni una subclase de las demás clases del diagrama. El índice y las listas contienen referencias a las mismas posiciones, no copias profundas.
 
 ## 3. API y estado
 
@@ -175,47 +175,51 @@ Las referencias siguientes son de código fuente, no una afirmación de que los 
 | Backtests/análisis | [`BackTest`](../src/back_test/backtest.py#L139) entrega posiciones al análisis; [`BacktestAnalysis`](../src/back_test/backtest_analysis.py#L120) reconstruye cierres y P&L. [`BackTestRobusto`](../src/back_test/backtest_robusto.py#L102) pasa el precio y tiempo de la vela al controlador, no llama directamente a `Market`. |
 | Experimentos | [`experiments_trips_solver.py`](../experiments/experiments_trips_solver.py#L50) y [`new_experiments_trips_solver.py`](../experiments/new_experiments_trips_solver.py#L52) construyen `Market` para el solver. |
 
-## 8. Candle única e incompatibilidades
+## 8. Candle única y contrato
 
-El propietario ha eliminado `market/candle.py` y quiere mantener solo [`common.Candle`](../src/common/candle.py#L5). En el árbol local el archivo falta, pero [`market/__init__.py`](../src/market/__init__.py#L2) todavía lo importa: `import market` y también los imports normales de sus submódulos fallan con `ModuleNotFoundError: No module named 'market.candle'`. Pylance informa `reportMissingImports` en esa línea. No se reintroduce la clase.
+[`common.Candle`](../src/common/candle.py#L6) es la única clase de producción y la ruta pública es `from common import Candle` (también disponible desde `common.candle`). Su firma preserva el contrato que utilizaban los consumidores del framework: `timestamp: datetime`, OHLC como cotizaciones `common.Price` bid/ask y `volume: float`. `market.Price` es una subclase de `common.Price`, por lo que las series existentes pueden conservar sus objetos sin conversión. No se reexporta `market.Candle`.
 
-Además de ese inicializador, existen imports directos incompatibles en [`serie_velas_base.py`](../src/back_test/serie_velas_base.py#L5), [`serie_velas_simple.py`](../src/back_test/serie_velas_simple.py#L6), [`serie_velas_aleatoria.py`](../src/back_test/serie_velas_aleatoria.py#L8), [`controlador.py`](../src/mcpa/controlador.py#L11), [`controlador_acierto_fallo.py`](../src/mcpa/controlador_acierto_fallo.py#L8), [`estado.py`](../src/mcpa/estado.py#L5), [`predictor_base.py`](../src/predict_ia/predictor_base.py#L4), [`predictor_simple.py`](../src/predict_ia/predictor_simple.py#L6), [`predictor_witcher.py`](../src/predict_ia/predictor_witcher.py#L4), [`predictor_drawing.py`](../src/drawing/predictor_drawing.py#L5) y [`backtest_test.py`](../tests/backtest_test.py#L10). La búsqueda abarcó `src`, `tests`, `experiments` y el script principal.
+Las propiedades públicas `timestamp`, `open`, `high`, `low`, `close` y `volume` son de lectura. La clase no añade validaciones OHLCV ni convierte `Decimal` a `float`; los consumidores que calculan con bid o ask mantienen su selección original. El antiguo contrato escalar de `common.Candle` (`time`, OHLC `float`, `volume: int`) se reemplazó; no había consumidores internos de ese contrato.
 
-Sustituir solo el import no resuelve el contrato: la clase eliminada, según la versión Git previa, usaba `timestamp: datetime`, OHLC como `market.Price` con bid/ask y `volume: float`; `common.Candle` declara `time: pandas.Timestamp`, OHLC `float` y `volume: int`, sin validaciones. Por ejemplo, [`SerieVelasSimple._crear_vela`](../src/back_test/serie_velas_simple.py#L94) pasa `timestamp=` y precios bid/ask; [`BackTest`](../src/back_test/backtest.py#L74) espera `.timestamp` y `.open.bid`; [`predictor_simple.py`](../src/predict_ia/predictor_simple.py#L74) espera `.close.bid`. Aun cuando las anotaciones no se comprueban automáticamente, `timestamp=` no es un parámetro de `common.Candle` y sus floats previstos no proporcionan `.bid`/`.ask`. Hay que decidir la representación y migración antes de corregir consumidores; no suponer que la vela común conserva spread.
-
-[`docs/common.md`](common.md#L80) describe aún dos clases y enlaza la clase eliminada; requiere actualización posterior autorizada, fuera de este encargo.
+El productor de objetos Candle es [`SerieVelasSimple._crear_vela`](../src/back_test/serie_velas_simple.py#L94); [`SerieVelasAleatoria`](../src/back_test/serie_velas_aleatoria.py#L11) delega en él. Los imports y anotaciones de series, controladores, estado, predictores, dibujo y prueba nominal usan ahora `common.Candle`. [`CandleBatch`](../src/rangebars/candles.py#L28) y `RangeBarBatch` son formatos columnares distintos y no se convierten automáticamente a `Candle`.
 
 ## 9. Pruebas existentes y estado
 
-La búsqueda de imports y llamadas no identificó pruebas unitarias dedicadas a `Market`, `Position`, `Buy`, `Sell` o `PartialClose` en `tests`. Sí se encontraron estas pruebas indirectas:
+Antes de esta migración no había pruebas unitarias dedicadas a `Market`, `Position`, `Buy`, `Sell` o `PartialClose`; ahora [`test_candle.py`](../tests/test_candle.py#L78) añade el escenario de apertura y cierre parcial/total BUY y SELL. También se ejecutaron estas pruebas de integración:
 
 | Archivo y test | Aserciones pertinentes | Estado en esta revisión |
 |---|---|---|
+| [`test_candle.py::TestCandle`](../tests/test_candle.py#L12) y `TestMarketCandleIntegration` | Unicidad de la clase/exportaciones, cotizaciones bid/ask exactas, volumen fraccionario, propiedades legacy, serie sintética y escenario BUY/SELL con cierre parcial/total. | **4 pasaron.** |
 | [`test_controlador_robusto.py::TestControladorRobusto.test_03_cierre_ticket`](../tests/test_controlador_robusto.py#L510) | Abre BUY `0.10`, aplica cierre `0.04` vía controlador, verifica `lots_open == 0.06`, BN `3.52` y EQ del controlador/solver. No verifica explícitamente SELL ni cierre total. | **Bloqueado**: al descubrir el módulo se produjo `IndentationError` en línea 1540; no se ejecutó el test. |
 | [`test_controlador_robusto.py::TestControladorRobusto.test_02_nominal_y_robusto`](../tests/test_controlador_robusto.py#L370) | Compara `market.eq_real(P0)` con EQd de raíz para ese escenario y número de posiciones con aperturas de raíz. | Mismo bloqueo de sintaxis; no ejecutado. No demuestra equivalencia general EQ/EQd. |
-| [`test_trips_solver.py::TestTripsSolver`](../tests/test_trips_solver.py#L98) | `test_3_instantes_libre_max_total_equity`, `test_3_instantes_maximizar_c0_c1_con_restriccion_c3` y `test_3_instantes_probabilidades_sesgadas` crean un `Market` vacío como entrada del solver y verifican soluciones; no son pruebas directas de ejecución de cierres en `Market`. | No ejecutados; el import normal de `Market` está bloqueado. La suite advierte que muestra gráficos por defecto. |
-| [`test_backtest_robusto.py::TestBackTestRobusto.test_01_cinco_velas_evolucion`](../tests/test_backtest_robusto.py#L33) | Verifica secuencia de estados y registros, evolución del radio, copia de EQ/BN y que el backtest conserva el controlador/mercado. | Descubrimiento **fallido por `market.candle`**; no se ejecutó el test. |
-| [`backtest_test.py::BackTestTests`](../tests/backtest_test.py#L66) | `test_tres_instantes_fallo_acierto_maximizar_acierto` y `test_diez_instantes_acierto_fallo_alternado_maximizar_acierto` prueban escenarios de backtest con predictor controlado. | No ejecutados; importan la vela eliminada. |
-| [`test_controlador_acierto_fallo.py::TestControladorAciertoFallo.test_falla_en_k1_reoptimiza`](../tests/controlador_acierto_fallo/test_controlador_acierto_fallo.py#L60) | Comprueba resultados no nulos y dos llamadas al predictor ante fallo; usa el mercado indirectamente. | No ejecutado; depende de la serie y de imports de `market`. |
+| [`test_controlador_acierto_fallo.py::TestControladorAciertoFallo.test_falla_en_k1_reoptimiza`](../tests/controlador_acierto_fallo/test_controlador_acierto_fallo.py#L60) | Usa la serie aleatoria y controla reoptimización ante fallo en k=1. | **Pasó.** |
+| [`test_trips_solver.py::TestTripsSolver`](../tests/test_trips_solver.py#L98) | Casos de TRIPS usan `Market` como entrada del solver; no prueban directamente cierres. | **2 pasaron, 1 falló** con `RuntimeError: No se encontró solución. Estado: 2` en `TripsSolver.solve`; Agg emitió advertencias porque los tests intentan mostrar gráficos. |
+| [`test_backtest_robusto.py::TestBackTestRobusto.test_01_cinco_velas_evolucion`](../tests/test_backtest_robusto.py#L33) | Verifica secuencia de estados y registros, evolución del radio, copia de EQ/BN y que el backtest conserva el controlador/mercado. | **Pasó.** |
+| [`backtest_test.py::BackTestTests`](../tests/backtest_test.py#L66) | `test_tres_instantes_fallo_acierto_maximizar_acierto` y `test_diez_instantes_acierto_fallo_alternado_maximizar_acierto` prueban escenarios de backtest con predictor controlado. | Ambos fallan antes de ejecutar el backtest porque `TrayectoriaFallo.desde_lots_max` no existe. |
 
-Faltan pruebas directas y aisladas para ambos lados, ticket e índice, conciliación con varios cierres y posiciones, cierre total, errores y atomicidad, lotes cero/negativos/no finitos/excesivos, precisión y conversión, mutabilidad superficial, tiempos y contrato estricto de spread. No se crearon pruebas.
+Faltan pruebas aisladas para errores y atomicidad, lotes cero/negativos/no finitos/excesivos, varias posiciones, mutabilidad superficial, tiempos y validaciones de spread. La migración no añade estas reglas ni modifica la semántica financiera.
 
-Comandos ejecutados desde la raíz con `PYTHONPATH=src` y `PYTHONDONTWRITEBYTECODE=1`:
+Comandos de pruebas ejecutados desde la raíz con `PYTHONPATH=src` y `PYTHONDONTWRITEBYTECODE=1`:
 
 ```powershell
-.\env311\Scripts\python.exe -B -c "import market"
-.\env311\Scripts\python.exe -B -m unittest discover -s tests -p test_controlador_robusto.py
-.\env311\Scripts\python.exe -B -m unittest discover -s tests -p test_backtest_robusto.py
+$env:PYTHONPATH = Join-Path (Get-Location) 'src'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+.\env311\Scripts\python.exe -B -m unittest discover -s tests -p test_candle.py -v
+.\env311\Scripts\python.exe -B -m unittest discover -s tests -p test_backtest_robusto.py -v
+.\env311\Scripts\python.exe -B -m unittest discover -s tests\controlador_acierto_fallo -p test_controlador_acierto_fallo.py -v
+$env:MPLBACKEND = 'Agg'
+.\env311\Scripts\python.exe -B -m unittest discover -s tests -p test_trips_solver.py -v
+.\env311\Scripts\python.exe -B -m unittest discover -s tests -p backtest_test.py -v
 ```
 
-Resultados: el primero falló por `market.candle`; los dos descubrimientos fallaron antes de ejecutar casos por `IndentationError` y `ModuleNotFoundError`, respectivamente. `unittest` comunica un error de carga en cada comando; **no equivale a un test funcional ejecutado**. El intérprete invocado informó Python 3.11.2. Los ejemplos se calcularon aparte mediante aritmética `decimal.Decimal` en ese intérprete: apertura `-2`, parcial `4` y `6`, total `10` para cada lado.
+Resultados actuales de la migración: `test_candle.py` (4), `test_backtest_robusto.py` (1) y `test_controlador_acierto_fallo.py` (1) pasaron. Los dos tests activos de `backtest_test.py` fallan antes de ejecutar el backtest porque `TrayectoriaFallo.desde_lots_max` no existe. `test_controlador_robusto.py` sigue bloqueado por un `IndentationError` preexistente en línea 1540. Los cálculos de Market de `test_candle.py` verifican BUY y SELL con apertura, cierre parcial y total; no certifican el backtest completo. Se usó Python 3.11.2 del entorno `env311`.
 
 ## 10. Discrepancias, decisiones y trazabilidad
 
-1. **Importación y vela:** retirar referencias incompatibles exige una migración coherente a una sola `common.Candle`; decidir representación bid/ask, nombre y tipo de tiempo, volumen y adaptación de consumidores antes de implementar. Actualizar después `docs/common.md` con autorización.
+1. **Ruta `src/`:** Pylance añade `src/` mediante `.vscode/settings.json`. La ejecución desde terminal debe definir `PYTHONPATH=src`; no se creó configuración de empaquetado ni se instaló el proyecto en `env311`.
 2. **Precio:** `ask > bid` es un contrato confirmado no impuesto por los constructores. Decidir validación de tipos, finitud, escala y respuesta ante errores; no atribuir a `Market` validaciones de consumidores.
 3. **Lotes, tiempo y estado:** decidir restricciones y tratamiento de entradas inválidas, orden temporal, control de mutabilidad y atomicidad; hoy existen riesgos de inconsistencia y cierres por vías que eluden BN.
 4. **Magnitudes:** confirmar significado económico, escala por instrumento, unidades, política de redondeo/conversión y, si procede, costes; no se ha aprobado añadirlos ni equiparar EQ con EQd.
-5. **Verificación:** corregir en una tarea aprobada el bloqueo de imports y el error de indentación, y después ejecutar pruebas seguras y añadir casos deterministas según el alcance aprobado. No se concluye que el backtest ni el modelo estén validados.
+5. **Verificación restante:** `test_controlador_robusto.py` continúa bloqueado por su error de indentación y dos escenarios de `backtest_test.py` por el método inexistente `TrayectoriaFallo.desde_lots_max`. Un caso de `test_trips_solver.py` falló en el solver. Estos asuntos no se cambiaron ni se atribuyen a la migración Candle; no se concluye que el backtest ni el modelo estén validados.
 
-Referencia inspeccionada: commit `8233a2c529552c8b98dc70e069aa2da50247552b`. Antes de crear este documento, Git mostraba modificada `specs/001-backtest/spec.md`, eliminada `src/market/candle.py` y sin seguimiento `docs/audits/`, `specs/001-backtest/backtest-mpc-trips.md` y `specs/003-market/`. Se preservan esos cambios locales. La documentación se basa en los archivos locales, no presupone que el commit refleje la eliminación. Enlaces relativos arriba identifican la evidencia fuente.
+Referencia inspeccionada: commit `40ce976f606aff66a2752d6c5114b5800d7193c0`; la implementación anterior de `market.Candle` se consultó en `8233a2c529552c8b98dc70e069aa2da50247552b`. Se preservaron las eliminaciones concurrentes de `tests/test_arbol.py` y `tests/test_lazo_abierto.py`, así como el nuevo `tests/tree/` sin seguimiento (contenía `test_arbol.py` al continuar). No se creó ni instaló una copia histórica funcional durante esta tarea.

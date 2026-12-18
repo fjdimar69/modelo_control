@@ -2,7 +2,7 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 from typing import List, Optional
 
-from market.candle import Candle
+from common import Candle
 from market.price import Price
 
 

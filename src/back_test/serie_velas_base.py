@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from decimal import Decimal
 from typing import List
 
-from market.candle import Candle
+from common import Candle
 
 
 class SerieVelasBase(ABC):

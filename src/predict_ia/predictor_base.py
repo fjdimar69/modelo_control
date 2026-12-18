@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 from typing import List
 
-from market.candle import Candle
+from common import Candle
 from market.price import Price
 
 

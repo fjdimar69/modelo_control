@@ -1,7 +1,7 @@
 ﻿from decimal import Decimal
 from typing import Callable, List, Optional
 
-from market.candle import Candle
+from common import Candle
 from market.price import Price
 from .predictor_base import PredictorBase
 

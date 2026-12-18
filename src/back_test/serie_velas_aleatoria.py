@@ -5,7 +5,7 @@ from typing import List
 
 from back_test.serie_velas_base import SerieVelasBase
 from back_test.serie_velas_simple import SerieVelasSimple
-from market.candle import Candle
+from common import Candle
 
 
 class SerieVelasAleatoria(SerieVelasBase):

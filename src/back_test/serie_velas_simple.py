@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import List, Optional
 
 from back_test.serie_velas_base import SerieVelasBase
-from market.candle import Candle
+from common import Candle
 from market.price import Price
 
 

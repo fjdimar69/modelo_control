@@ -7,7 +7,7 @@ from back_test.serie_velas_simple import SerieVelasSimple
 from lp_model.estrategia_maximin_fallo import EstrategiaMaximinFallo
 from lp_model.estrategia_maximizar_acierto import EstrategiaMaximizarAcierto
 from lp_model.solver_estrategia import SolverEstrategia
-from market.candle import Candle
+from common import Candle
 from market.price import Price
 from mcpa.controlador import ControladorMPC
 from mcpa.estado import EstadoControlador
