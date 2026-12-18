@@ -1,0 +1,35 @@
+# Entornos virtuales
+env311/
+venv/
+.venv/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+
+# Datos históricos y resultados
+data/
+results/
+outputs/
+logs/
+*.log
+
+# Credenciales
+.env
+.env.*
+!.env.example
+
+# Sistema operativo
+Thumbs.db
+.DS_Store
