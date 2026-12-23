@@ -19,16 +19,20 @@ class ProblemaSolver:
     precio_inicial    : Price en k=0.
     precios_acierto   : Tupla de Price de acierto para k=1..N.
     precios_fallo     : Tupla de Price de fallo   para k=1..N.
-    trayectoria       : Valores de restricción de piso para k=1..N.
-                        Su semántica (acierto o fallo) la define la estrategia.
+    trayectoria_acierto, trayectoria_fallo: Datos originales para k=1..N,
+                        o None si no se proporcionaron. Cero no es ausencia.
+    uso_trayectorias   : Declaración de la estrategia para cada rama ('a'/'f'):
+                        suelo, ignorada o desconocido. None conserva la
+                        compatibilidad con productores sin estos metadatos.
     posiciones_pasadas: Posiciones abiertas antes de k=0.
     """
     precio_inicial: Price
     precios_acierto: Tuple[Price, ...]
     precios_fallo: Tuple[Price, ...]
-    trayectoria_acierto: Tuple[float, ...]
-    trayectoria_fallo: Tuple[float, ...]
+    trayectoria_acierto: Optional[Tuple[float, ...]]
+    trayectoria_fallo: Optional[Tuple[float, ...]]
     posiciones_pasadas: Tuple
+    uso_trayectorias: Optional[Dict[str, str]] = None
 
     @property
     def n(self) -> int:
@@ -58,11 +62,15 @@ class MagnitudesEscenario:
     eq_close : Equity "on close" — valor que se obtendría si se cerraran
                todas las posiciones previas al propio nodo (excluye aperturas
                nuevas en k). Puede ser None si no se computó.
+    eq_sin_redondear: EQ resuelta antes del redondeo del DTO. Se utiliza para
+               comparaciones visuales, sin cambiar eq ni su contrato existente.
+               None significa que no hay precisión suficiente acreditada.
     """
     pl: float
     bn: float
     eq: float
     eq_close: Optional[float] = None
+    eq_sin_redondear: Optional[float] = None
 
 
 @dataclass(frozen=True)

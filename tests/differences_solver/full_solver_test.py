@@ -9,8 +9,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 # Importar la clase bajo test y la abstracción de estrategia
 from lp_model.differences_solver import DifferencesSolver
 from lp_model.full_differences_solver import FullDifferencesSolver
-from lp_model.solver_estrategia import SolverEstrategia
-from lp_model.estrategia_maximizar_acierto import EstrategiaMaximizarAcierto
+from lp_model.differences_solver_estrategias import SolverEstrategia
+from lp_model.differences_solver_estrategias import EstrategiaMaximizarAcierto
 
 
 # Precio simple (suficiente para los tests)
@@ -62,7 +62,12 @@ class TestFullDifferencesSolverBasic(unittest.TestCase):
         self.solver.set_precios(precios_acierto=[self.P1_a], precios_fallo=[self.P1_f])
 
         trayectoria = [-20.0]  # longitud N=1. Empieza en k=1
-        problema_result = self.solver.solve(trayectoria=trayectoria, bn_acumulado=0.0, verbose=False)
+        problema_result = self.solver.solve(
+            trayectoria_acierto=trayectoria,
+            trayectoria_fallo=trayectoria,
+            bn_acumulado=0.0,
+            verbose=False,
+        )
         self.assertIsNotNone(problema_result, "solve() devolvió None")
 
         problema, resultado = problema_result

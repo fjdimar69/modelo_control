@@ -2,29 +2,22 @@
 
     python -m unittest discover -s tests/tree -p test_arbol.py -v
 
-No requieren OR-Tools, Market ni el módulo Price concreto del proyecto.
+Utilizan common.price.Price; no requieren OR-Tools ni Market.
 """
 
 import unittest
-from dataclasses import dataclass
 from decimal import Decimal
 
+from common.price import Price
 from tree.arbol import Arbol
 from tree.camino import Camino
 from tree.nodo import Nodo
 from tree.rama import Rama
 
 
-@dataclass(frozen=True)
-class PrecioPrueba:
-    """Sustituto mínimo de common.price.Price solo para estas pruebas."""
-    bid: Decimal
-    ask: Decimal
-
-
-def precio(bid: str) -> PrecioPrueba:
+def precio(bid: str) -> Price:
     b = Decimal(bid)
-    return PrecioPrueba(bid=b, ask=b + Decimal("0.00012"))
+    return Price(bid=b, ask=b + Decimal("0.00012"))
 
 
 def crear_arbol_aciertos_fallos() -> Arbol:

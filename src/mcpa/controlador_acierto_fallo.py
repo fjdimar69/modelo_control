@@ -4,7 +4,7 @@ from typing import Dict, List, Optional, Tuple
 
 from lp_model.differences_solver import DifferencesSolver
 from lp_model.resultado import ProblemaSolver, ResultadoSolver
-from lp_model.solver_estrategia import SolverEstrategia
+from lp_model.differences_solver_estrategias import SolverEstrategia
 from common import Candle
 from mcpa.adaptador_lp import AdaptadorLP
 from mcpa.controlador import ControladorMPC

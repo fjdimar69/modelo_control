@@ -1,7 +1,7 @@
 """Pruebas de seguimiento con los generadores REALES del proyecto.
 
 Ejecutar desde la raíz del proyecto:
-    python -m unittest discover -s test/following -p "test_*.py" -v
+    python -m unittest discover -s tests/tree/following_tree -p "test_*.py" -v
 """
 
 import unittest

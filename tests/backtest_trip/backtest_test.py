@@ -4,9 +4,9 @@ import unittest
 
 from back_test.backtest import BackTest
 from back_test.serie_velas_simple import SerieVelasSimple
-from lp_model.estrategia_maximin_fallo import EstrategiaMaximinFallo
-from lp_model.estrategia_maximizar_acierto import EstrategiaMaximizarAcierto
-from lp_model.solver_estrategia import SolverEstrategia
+from lp_model.differences_solver_estrategias import EstrategiaMaximinFallo
+from lp_model.differences_solver_estrategias import EstrategiaMaximizarAcierto
+from lp_model.differences_solver_estrategias import SolverEstrategia
 from common import Candle
 from market.price import Price
 from mcpa.controlador import ControladorMPC

@@ -1,7 +1,7 @@
 ﻿from typing import List, Optional, Tuple, Dict
 from lp_model.differences_solver import DifferencesSolver  ##, ModelContext
 from lp_model.resultado import ProblemaSolver, ResultadoSolver
-from lp_model.solver_estrategia import SolverEstrategia
+from lp_model.differences_solver_estrategias import SolverEstrategia
 
 
 class MultiDifferencesSolver(DifferencesSolver):

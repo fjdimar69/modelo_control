@@ -13,7 +13,7 @@ from .resultado import (
     ProblemaSolver,
     ResultadoSolver, MagnitudesEscenario, PosicionResultado, CierreResultado,
 )
-from lp_model.solver_estrategia import SolverEstrategia
+from lp_model.differences_solver_estrategias import SolverEstrategia
 
 PosicionPasada = Union[CompraPasada, VentaPasada]
 
@@ -104,6 +104,24 @@ class DifferencesSolver:
         lp = pywraplp.Solver.CreateSolver(self._solver_name)
         if not lp:
             raise RuntimeError("No se pudo crear el solver OR-Tools")
+
+        if lp.SolverVersion().startswith('SCIP '):
+            # Evitamos la multiagregación: en el caso mínimo con piso de
+            # fallo -5.6, esa ruta de presolve descarta el óptimo conocido.
+            # Las demás fases del presolve permanecen disponibles y no se
+            # cambia ninguna variable, restricción o función objetivo.
+            #
+            # OR-Tools usa por defecto un gap relativo 1e-4 y puede devolver
+            # OPTIMAL al alcanzarlo. Pedimos cerrar la brecha, sin añadir
+            # paradas anticipadas, sin cambiar tolerancias de factibilidad.
+            configuracion_scip = (
+                'presolving/donotmultaggr = TRUE\n'
+                'limits/gap = 0\n'
+                'limits/absgap = 0'
+            )
+            if not lp.SetSolverSpecificParametersAsString(configuracion_scip):
+                raise RuntimeError('No se pudo aplicar la configuración numérica de SCIP.')
+
         if verbose:
             lp.EnableOutput()
 
@@ -330,8 +348,8 @@ class DifferencesSolver:
     # ------------------------------------------------------------------
     def solve(
         self,
-        trayectoria_acierto: List[float],
-        trayectoria_fallo: List[float],
+        trayectoria_acierto: Optional[List[float]],
+        trayectoria_fallo: Optional[List[float]],
         bn_acumulado: float = 0.0,
         verbose: bool = False,
     ) -> Optional[Tuple[ProblemaSolver, ResultadoSolver]]:
@@ -357,9 +375,10 @@ class DifferencesSolver:
             precio_inicial=self._precio_inicial,
             precios_acierto=tuple(self._precios_acierto),
             precios_fallo=tuple(self._precios_fallo),
-            trayectoria_acierto=tuple(trayectoria_acierto),
-            trayectoria_fallo=tuple(trayectoria_fallo),
+            trayectoria_acierto=None if trayectoria_acierto is None else tuple(trayectoria_acierto),
+            trayectoria_fallo=None if trayectoria_fallo is None else tuple(trayectoria_fallo),
             posiciones_pasadas=tuple(self._posiciones_pasadas),
+            uso_trayectorias=dict(self._estrategia.uso_trayectorias),
         )
 
         resultado = self._construir_resultado(
@@ -428,6 +447,7 @@ class DifferencesSolver:
                 bn=self._r(BN[(k, s)].solution_value()),
                 eq=self._r(EQ[(k, s)].solution_value()),
                 eq_close=None,
+                eq_sin_redondear=EQ[(k, s)].solution_value(),
             )
             for k in range(1, N + 1)
             for s in ('a', 'f')

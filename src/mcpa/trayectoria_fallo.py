@@ -52,18 +52,13 @@ class TrayectoriaFallo(CalculadorTrayectoriaBase):
 
 
 class TrayectoriaFalloPropuesta(CalculadorTrayectoriaBase):
-    """
-    Trayectoria centrada en el equity real, creciente y calibrada al riesgo
-    máximo por paso (range bar + spread).
+    """Suelos absolutos de fallo relativos al equity real actual.
 
-    Implementación del primer punto de la propuesta:
-      Trayectoria[0] (aplicada en k=1) = PLOpeFallok - PerdidaMaxima
-
-    Donde:
-      - PLOpeFallok: valoración de las posiciones abiertas revaluadas
-                     al precio_fallo en k=1.
-      - PerdidaMaxima: pérdida (valor negativo) de una operación abierta al
-                       lote máximo cuyo movimiento adverso es el máximo esperado.
+    Desplazamientos: -1.12 en k=1, -0.24 en k=2 y cero desde k=3.
+    eq_real ya incluye BN y PL: no se vuelven a valorar las posiciones.
+    Los parámetros numéricos históricos del constructor se conservan por
+    compatibilidad, pero no intervienen en esta regla de desplazamientos fijos.
+    Se conserva su conversión a float y la validación histórica de gamma.
     """
 
     def __init__(
@@ -101,53 +96,19 @@ class TrayectoriaFalloPropuesta(CalculadorTrayectoriaBase):
         precio_actual: Price,
         open_trades: Optional[List[Position]] = None,
     ) -> List[float]:
-        """
-        Devuelve una lista de n_horizonte valores crecientes.
+        """Devuelve eq_real más el desplazamiento de cada instante futuro.
 
-        Cálculo específico para tray[0]:
-          - Se calcula PLOpeFallok valorando `open_trades` a precio_fallo k=1.
-          - PerdidaMaxima = - max_loss_unit  (valor negativo).
-          - tray[0] = PLOpeFallok - PerdidaMaxima  (aplica en k=1).
-
-        Fallbacks:
-          - Si precios_fallo vacío: usa precio_actual.
-          - Si open_trades es None: usa eq_real como aproximación de PLOpeFallok.
+        Para N<5 devuelve el prefijo; para N>5 mantiene eq_real desde k=3.
+        Redondea a cuatro decimales. N<=0 devuelve una lista vacía.
+        Precios, instante y posiciones se reciben por compatibilidad y no se
+        usan ni modifican. Las posiciones ya están incluidas en eq_real.
         """
         if n_horizonte <= 0:
             return []
 
-        # Calcular pérdida máxima en pips y en unidades (pips·lotes)
-        max_loss_pips = (self._range_price + self._spread) / self._pip_size
-        max_loss_unit = self._lotes_max * max_loss_pips
-
-        # Perdida máxima como valor negativo (ej. -11.2)
-        perdida_maxima = -max_loss_unit
-
-        # Determinar precio_fallo para k=1 (Price)
-        if precios_fallo and len(precios_fallo) >= 1:
-            precio_fallo_k1 = precios_fallo[0]
-        else:
-            precio_fallo_k1 = precio_actual
-
-        # Valorar posiciones abiertas al escenario fallo usando Position.pl(price: Price)
-        if open_trades:
-                plo_pe_fallo = sum(float(pos.pl(precio_fallo_k1)) for pos in open_trades)
-                plo_pe_fallo += perdida_maxima
-        else:
-            # Si no se proporcionan trades, aproximamos con eq_real (conservador)
-            plo_pe_fallo = float(eq_real) + perdida_maxima
-
-        # Trayectoria en k=1 (tray[0] de la lista resultante)
-        tray0 = plo_pe_fallo
-        tray0 = round(tray0, 2)
-
-        # Construir el resto de la trayectoria usando la lógica previa
-        esc0 = max(self._escalon_user, 0.5 * max_loss_unit)
-        delta = self._gamma * max_loss_unit
-        inicio = float(eq_real) - esc0
-
-        trajectory = [tray0]
-        for i in range(1, n_horizonte):
-            trajectory.append(round(inicio + i * delta, 4))
-
-        return trajectory
+        equity = float(eq_real)
+        desplazamientos = (-1.12, -0.24)
+        return [
+            round(equity + (desplazamientos[i] if i < 2 else 0.0), 4)
+            for i in range(n_horizonte)
+        ]

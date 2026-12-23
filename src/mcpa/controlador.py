@@ -7,7 +7,7 @@ from drawing.forex_drawing import ForexDrawing
 from drawing.predictor_drawing import PredictorDrawing
 from lp_model.differences_solver import DifferencesSolver
 from lp_model.resultado import ProblemaSolver, ResultadoSolver
-from lp_model.solver_estrategia import SolverEstrategia
+from lp_model.differences_solver_estrategias import SolverEstrategia
 from common import Candle
 from market.market import Market
 from mcpa.adaptador_lp import AdaptadorLP

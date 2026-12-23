@@ -22,8 +22,10 @@ dist/
 data/
 results/
 outputs/
+/experiments/001-differences_solver/resultados/
 logs/
 *.log
+*.docx
 
 # Credenciales
 .env
