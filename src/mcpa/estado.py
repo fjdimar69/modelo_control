@@ -1,10 +1,24 @@
 from dataclasses import dataclass, field
+from copy import deepcopy
+from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional
 
 from common import Candle
 from market.position import Position
 from market.price import Price
+from lp_model.resultado import ProblemaSolver, ResultadoSolver
+
+
+@dataclass(frozen=True)
+class OperacionEjecutada:
+    """Evento confirmado por Market, distinto de las decisiones planificadas."""
+    accion: str
+    ticket: int
+    tipo: str
+    lotes: Decimal
+    precio: Decimal
+    timestamp: datetime
 
 
 @dataclass
@@ -50,6 +64,29 @@ class EstadoControlador:
     # Campos enriquecidos por el controlador después de llamar al solver
     eq_acierto_k1: Optional[Decimal] = field(default=None)
     eq_fallo_k1: Optional[Decimal] = field(default=None)
+
+    # Captura nominal de SPEC-011A; campos opcionales para consumidores previos.
+    indice_logico: Optional[int] = None
+    timestamp: Optional[datetime] = None
+    bn_acumulado_antes: Optional[float] = None
+    bn_acumulado_despues: Optional[float] = None
+    posiciones_despues: List[Position] = field(default_factory=list)
+    problema: Optional[ProblemaSolver] = None
+    resultado: Optional[ResultadoSolver] = None
+    status_solver: Optional[int] = None
+    motivo: Optional[str] = None
+    fase: str = 'iniciado'
+    error: Optional[str] = None
+    operaciones: List[OperacionEjecutada] = field(default_factory=list)
+    configuracion: dict = field(default_factory=dict)
+    instante_anterior: Optional[int] = None
+    rama_anterior_observada: Optional[str] = None
+
+    def __post_init__(self):
+        # Solo datos de dominio: nunca se copia el backend de optimización.
+        self.precio_actual = deepcopy(self.precio_actual)
+        self.historial = deepcopy(self.historial)
+        self.posiciones_abiertas = deepcopy(self.posiciones_abiertas)
 
 
 

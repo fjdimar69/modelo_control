@@ -44,8 +44,8 @@ class BackTest:
         """
         Ejecuta el backtest completo sobre la serie de velas.
 
-        Con debug=False solo se dibuja el informe final de evolución.
-        Con debug=True  se añaden 3 gráficas detalladas por cada instante.
+        Con debug=False no se dibuja. Con debug=True se muestra la evolución
+        final. El dibujo por ciclo se activa con debug=True en el controlador.
 
         Returns
         -------
@@ -73,16 +73,6 @@ class BackTest:
             vela_abre = velas[i]            # En tiempo real NO se concerá esta vela. Se lee para conocer el timstamp actual
             timestamp_actual = vela_abre.timestamp
             
-            ###############################################################
-            # Para depurar. El instante es i, que es el cierre de la vela i-1 y el comienzo de la vela i           
-            open_bid = vela_abre.open.bid            # ESTAMOS AQUI, al comienzo de la vela i o al cierre de la vela i-1
-                                                     # El histórico termina aquí. La prediccion comienza aqui   
-            close_bid_menos1 = vela_cierra.close.bid # Coincide con el anterior
-            
-            open_historico = historial[0].open.bid    # Historico desde aquí ...
-            close_historico = historial[-1].close.bid # ... hasta aquí. ESTE COINCIDE CON OPEN DE LA VELA ACTUAL
-            ###############################################################
-
             resultado = self._controlador.ejecutar(
                 instante=i,
                 precio_actual=precio_actual,
@@ -129,7 +119,8 @@ class BackTest:
         # Gráfica de evolución final + informe por consola
         estados = self._controlador.estados
         if estados:
-            self.grafica_magnitudes(estados)
+            if self._debug:
+                self.grafica_magnitudes(estados)
             self.imprimir_informe(estados)
 
             # Analiza los resultados del backtest y genera métricas y estadísticas
@@ -152,6 +143,11 @@ class BackTest:
                 print(t.ticket, t.tipo, t.pnl_realized, t.is_closed)
 
         return estados
+
+    @property
+    def intentos(self) -> List[EstadoControlador]:
+        """Captura completa; ejecutar() mantiene su retorno de estados factibles."""
+        return self._controlador.intentos
 
     # ------------------------------------------------------------------
     # Graficos

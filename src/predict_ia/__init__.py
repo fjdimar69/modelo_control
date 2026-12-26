@@ -1,2 +1,3 @@
 from predict_ia.predictor_base import PredictorBase
 from predict_ia.predictor_simple import PredictorSimple
+from predict_ia.predictor_fijo import PredictorFijo

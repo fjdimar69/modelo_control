@@ -25,9 +25,11 @@ class EquityDrawing:
 
     def draw_evolucion(
         self,
-        estados: List[EstadoControlador],
+        estados: List[Optional[EstadoControlador]],
         mostrar: bool = True,
         guardar_en: Optional[str] = None,
+        *,
+        indices: Optional[List[int]] = None,
     ) -> plt.Figure:
         """
         Dibuja la evolución temporal del backtest en un único panel.
@@ -41,24 +43,41 @@ class EquityDrawing:
         estados    : Lista de EstadoControlador del controlador, en orden temporal.
         mostrar    : Si True llama a plt.show().
         guardar_en : Ruta opcional donde guardar la figura (PNG/SVG…).
+        indices    : Índices lógicos opcionales, uno por entrada. Una entrada
+                     None conserva el hueco de un ciclo no ejecutado. Se usa el
+                     snapshot de BN absoluto cuando existe; los datos ausentes
+                     se representan como NaN. Los registros antiguos con sólo
+                     bn_al_cerrar conservan la acumulación desde cero.
         """
         # ── Extraer series ─────────────────────────────────────────────
-        instantes = [e.instante for e in estados]
+        instantes = list(indices) if indices is not None else [
+            e.instante if e is not None else i for i, e in enumerate(estados)
+        ]
+        if len(instantes) != len(estados):
+            raise ValueError('Debe existir un índice por estado previsto')
 
         eq_despues = [
-            float(e.eq_despues_operar) if e.eq_despues_operar is not None else 0.0
+            float(e.eq_despues_operar) if e is not None and e.eq_despues_operar is not None else float('nan')
             for e in estados
         ]
 
         pl_despues = [
-            float(e.pl_despues_operar) if e.pl_despues_operar is not None else 0.0
+            float(e.pl_despues_operar) if e is not None and e.pl_despues_operar is not None else float('nan')
             for e in estados
         ]
 
         bn_acumulado: List[float] = []
         acum = 0.0
         for e in estados:
-            acum += float(e.bn_al_cerrar) if e.bn_al_cerrar is not None else 0.0
+            if e is None:
+                acum = float('nan')
+            elif e.bn_acumulado_despues is not None:
+                acum = float(e.bn_acumulado_despues)
+            elif e.bn_al_cerrar is not None:
+                # Compatibilidad con registros anteriores a los snapshots absolutos.
+                acum += float(e.bn_al_cerrar)
+            else:
+                acum = float('nan')
             bn_acumulado.append(acum)
 
         # ── Figura con un único panel ──────────────────────────────────
@@ -97,9 +116,14 @@ class EquityDrawing:
 
         # ── Referencia y=0 ────────────────────────────────────────────
         ax.axhline(y=0, color='#BDBDBD', linewidth=1, linestyle=':')
+        for i, e in zip(instantes, estados):
+            if e is None or e.fase not in ('ejecutado', 'iniciado'):
+                etiqueta = 'No ejecutado' if e is None else e.fase
+                ax.annotate(etiqueta, (i, 0.98), xycoords=('data', 'axes fraction'),
+                            ha='center', va='top', fontsize=8, color='#B71C1C')
 
         # ── Ejes y leyenda ─────────────────────────────────────────────
-        ax.set_xlabel('Instante')
+        ax.set_xlabel('Instante lógico i' if indices is not None else 'Instante')
         ax.set_ylabel('Valor (pips × lotes)')
         ax.yaxis.set_major_formatter(ticker.FormatStrFormatter('%.2f'))
         ax.grid(True, linestyle='--', alpha=0.3, zorder=0)

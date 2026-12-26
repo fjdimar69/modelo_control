@@ -669,7 +669,7 @@ class EstrategiaCustomKbyK(SolverEstrategia):
         # O01: solo el fallo de k=1; ningún otro equity pondera ni desempata.
         inf = lp.infinity()
         objetivo = lp.NumVar(-inf, inf, 'ObjetivoFalloInicial')
-        lp.Add(objetivo == EQ[(2, 'a')] + EQ[(2, 'a')] + EQ[(2, 'a')] + EQ[(3, 'a')] + EQ[(4, 'a')] + EQ[(5, 'a')] + 
+        lp.Add(objetivo == EQ[(2, 'a')] + EQ[(3, 'a')] + EQ[(4, 'a')] + EQ[(5, 'a')] + 
                EQ[(1, 'f')] + EQ[(2, 'f')] + EQ[(3, 'f')] + EQ[(4, 'f')] + EQ[(5, 'f')],  
                'objetivo_fallo_def')
         lp.Maximize(objetivo)

@@ -23,6 +23,7 @@ data/
 results/
 outputs/
 /experiments/001-differences_solver/resultados/
+/experiments/002-backtest/resultados/
 logs/
 *.log
 *.docx

@@ -61,6 +61,18 @@ class DifferencesSolver:
         self._precios_acierto: List[Price] = []
         self._precios_fallo: List[Price] = []
         self._posiciones_pasadas: List[PosicionPasada] = []
+        self._ultimo_status: Optional[int] = None
+        self._ultimo_problema: Optional[ProblemaSolver] = None
+
+    @property
+    def ultimo_status(self) -> Optional[int]:
+        """Status OR-Tools del último intento; None si Solve no llegó a retornar."""
+        return self._ultimo_status
+
+    @property
+    def ultimo_problema(self) -> Optional[ProblemaSolver]:
+        """Entrada del último solve nominal, también cuando no hay solución."""
+        return self._ultimo_problema
 
     # ------------------------------------------------------------------
     # API pública
@@ -353,6 +365,8 @@ class DifferencesSolver:
         bn_acumulado: float = 0.0,
         verbose: bool = False,
     ) -> Optional[Tuple[ProblemaSolver, ResultadoSolver]]:
+        self._ultimo_status = None
+        self._ultimo_problema = None
         # Construir modelo común
         ctx = self._build_model(bn_acumulado=bn_acumulado, verbose=verbose)
 
@@ -366,11 +380,6 @@ class DifferencesSolver:
             has_posiciones_pasadas=bool(self._posiciones_pasadas),
         )
 
-        # Resolver
-        status = ctx.lp.Solve()
-        if status not in (pywraplp.Solver.OPTIMAL, pywraplp.Solver.FEASIBLE):
-            return None
-
         problema = ProblemaSolver(
             precio_inicial=self._precio_inicial,
             precios_acierto=tuple(self._precios_acierto),
@@ -380,6 +389,13 @@ class DifferencesSolver:
             posiciones_pasadas=tuple(self._posiciones_pasadas),
             uso_trayectorias=dict(self._estrategia.uso_trayectorias),
         )
+        self._ultimo_problema = problema
+
+        # Solo captura diagnóstica: no se altera construcción, resolución ni DTO.
+        status = ctx.lp.Solve()
+        self._ultimo_status = status
+        if status not in (pywraplp.Solver.OPTIMAL, pywraplp.Solver.FEASIBLE):
+            return None
 
         resultado = self._construir_resultado(
             ctx.N, ctx.lp, objetivo_var,

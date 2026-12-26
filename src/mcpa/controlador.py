@@ -1,5 +1,8 @@
 import datetime
+from copy import deepcopy
 from decimal import Decimal
+from enum import Enum
+from math import isfinite
 
 from typing import List, Optional, Tuple
 
@@ -9,9 +12,11 @@ from lp_model.differences_solver import DifferencesSolver
 from lp_model.resultado import ProblemaSolver, ResultadoSolver
 from lp_model.differences_solver_estrategias import SolverEstrategia
 from common import Candle
+from market.buy import Buy
 from market.market import Market
 from mcpa.adaptador_lp import AdaptadorLP
-from mcpa.estado import EstadoControlador, Price
+from mcpa.estado import EstadoControlador, OperacionEjecutada, Price
+from ortools.linear_solver import pywraplp
 from predict_ia.predictor_base import PredictorBase
 from mcpa.trayectoria_base import CalculadorTrayectoriaBase
 
@@ -60,14 +65,16 @@ class ControladorMPC:
     def __init__(
         self,
         predictor: PredictorBase,
-        calculador_trayectoria_acierto: CalculadorTrayectoriaBase,
-        calculador_trayectoria_fallo: CalculadorTrayectoriaBase,
+        calculador_trayectoria_acierto: Optional[CalculadorTrayectoriaBase],
+        calculador_trayectoria_fallo: Optional[CalculadorTrayectoriaBase],
         n_horizonte: int,
         spread: Decimal,
         estrategia: SolverEstrategia,
         pip_size: Decimal = Decimal('0.00001'),
         lots_max: float = 0.1,
         solver_name: str = 'SCIP',
+        *,
+        debug: bool = False,
     ):
         self._predictor = predictor
         self._trayectoria_acierto = calculador_trayectoria_acierto
@@ -81,6 +88,9 @@ class ControladorMPC:
         self._market = Market()
         self._estados: List[EstadoControlador] = []
         self._ultimo_estado: Optional[EstadoControlador] = None
+        self._intentos: List[EstadoControlador] = []
+        self._candles: List[Candle] = []
+        self._debug = debug
 
 
     def set_candles(self, candles: List[Candle]):
@@ -117,6 +127,11 @@ class ControladorMPC:
         return self._estados
 
     @property
+    def intentos(self) -> List[EstadoControlador]:
+        """Todos los ciclos nominales, incluidos infactibles y errores."""
+        return list(self._intentos)
+
+    @property
     def ultimo_estado(self) -> Optional[EstadoControlador]:
         """Último EstadoControlador registrado."""
         return self._ultimo_estado
@@ -132,149 +147,158 @@ class ControladorMPC:
         timestamp: datetime,
         historial: List[Candle],
     ) -> Optional[Tuple[ProblemaSolver, ResultadoSolver, EstadoControlador]]:
+        """Reoptimiza con el estado real y ejecuta exclusivamente k=0.
+
+        Se conserva el retorno previo: tupla si se aplica una solución, None
+        si no existe. Todos los intentos quedan capturados por separado.
+        INFEASIBLE/None: sin operaciones nuevas y continuar. Otros estados
+        de fallo y excepciones: capturar lo ocurrido y propagar el error.
         """
-        Ejecuta un ciclo completo del controlador MPC.
-
-        1. Lee magnitudes del Market al precio de apertura de la vela.
-        2. Construye el EstadoControlador.
-        3. Predice los precios de acierto k=1..N.
-        4. Calcula los precios de fallo por simetría.
-        5. Calcula la trayectoria de referencia.
-        6. Enriquece el estado con precios y trayectoria.
-        7. Traduce posiciones abiertas a estructuras LP.
-        8. Resuelve el modelo LP.
-        9. Aplica las decisiones k=0 sobre el Market.
-
-        Parameters
-        ----------
-        instante  : Índice temporal actual en la serie de velas.
-        vela      : Vela actual. Su precio de apertura es k=0.
-        historial : Últimas N velas anteriores (entrada del predictor).
-
-        Returns
-        -------
-        (ProblemaSolver, ResultadoSolver, EstadoControlador) si factible,
-        None si infactible.
-        """
-        #precio_actual = vela.open
-        #timestamp = vela.timestamp
-
-        # 1. Magnitudes del mercado en k=0
-        mag = self._market.magnitudes(precio_actual)
-
-        # 2. Construcción del estado
         estado = EstadoControlador(
-            instante=instante,
-            precio_actual=precio_actual,
-            historial=historial,
+            instante=instante, precio_actual=precio_actual, historial=historial,
             posiciones_abiertas=self._market.positions_open,
+            indice_logico=len(self._intentos), timestamp=timestamp,
+            configuracion=self._configuracion_debug(),
         )
-        estado.pl_antes_operar = mag.pl
-        estado.eq_antes_operar = mag.eq
+        anterior = self._intentos[-1] if self._intentos else None
+        if anterior is not None:
+            estado.instante_anterior = anterior.instante
+            # Solo el sucesor inmediato observa k=1; no se usa el signo de PL.
+            if instante == anterior.instante + 1 and anterior.precios_acierto:
+                if precio_actual.bid == anterior.precios_acierto[0].bid:
+                    estado.rama_anterior_observada = 'a'
+                elif anterior.precios_fallo and precio_actual.bid == anterior.precios_fallo[0].bid:
+                    estado.rama_anterior_observada = 'f'
+        self._intentos.append(estado)
+        solver = None
+        bn_inicial = self._market.bn_acumulado
+        try:
+            estado.fase = 'valoracion'
+            mag = self._market.magnitudes(precio_actual)
+            estado.pl_antes_operar = mag.pl
+            estado.eq_antes_operar = mag.eq
+            estado.bn_acumulado_antes = mag.bn_acumulado
 
-        # 3-4. Predicción de los precios acierto
-        precios_acierto = self._predictor.predecir(
-            historial,
-            precio_actual,
-            self._n_horizonte,
-        )
+            estado.fase = 'prediccion'
+            precios_acierto = self._predictor.predecir(historial, precio_actual, self._n_horizonte)
+            precios_fallo = self._calcular_fallo(precio_actual, precios_acierto)
+            estado.precios_acierto = deepcopy(precios_acierto)
+            estado.precios_fallo = deepcopy(precios_fallo)
 
-        # 4. Calcula los precios fallo a partir de los precios acierto y el precio actual, por simetría
-        precios_fallo = self._calcular_fallo(precio_actual, precios_acierto)
+            estado.fase = 'trayectorias'
+            trayectorias = []
+            for calculador in (self._trayectoria_acierto, self._trayectoria_fallo):
+                trayectoria = None if calculador is None else calculador.calcular(
+                    mag.eq, instante, self._n_horizonte,
+                    precios_acierto=precios_acierto, precios_fallo=precios_fallo,
+                    precio_actual=precio_actual, open_trades=self._market.positions_open,
+                )
+                trayectorias.append(trayectoria)
+            ta, tf = trayectorias
+            estado.trayectoria_acierto = deepcopy(ta)
+            estado.trayectoria_fallo = deepcopy(tf)
 
-        # 5. Calcula trayectorias (acierto y/o fallo según la estrategia activa)
-        trayectoria_acierto = self._trayectoria_acierto.calcular(
-            mag.eq,
-            instante,
-            self._n_horizonte,
-            precios_acierto=precios_acierto,
-            precios_fallo=precios_fallo,
-            precio_actual=precio_actual,
-            open_trades=self._market.positions_open,
-        )
-        trayectoria_fallo = self._trayectoria_fallo.calcular(  
-            mag.eq,
-            instante,
-            self._n_horizonte,
-            precios_acierto=precios_acierto,
-            precios_fallo=precios_fallo,
-            precio_actual=precio_actual,
-            open_trades=self._market.positions_open,
-        )
+            estado.fase = 'adaptacion'
+            pas = AdaptadorLP.traducir(self._market.positions_open)
+            tickets = [t for t, _ in pas]
+            solver = DifferencesSolver(
+                spread=self._spread, estrategia=self._estrategia,
+                solver_name=self._solver_name, lots_max=self._lots_max, pip_size=self._pip_size,
+            )
+            solver.set_precio_inicial(precio_actual)
+            solver.set_precios(precios_acierto, precios_fallo)
+            solver.add_posiciones_pasadas([p for _, p in pas])
 
-        # 6. Enriquecer estado
-        estado.precios_acierto = precios_acierto
-        estado.precios_fallo = precios_fallo
-        estado.trayectoria_acierto = trayectoria_acierto
-        estado.trayectoria_fallo = trayectoria_fallo
+            estado.fase = 'resolucion'
+            resultado = solver.solve(
+                trayectoria_acierto=ta, trayectoria_fallo=tf,
+                bn_acumulado=mag.bn_acumulado, verbose=self._debug,
+            )
+            estado.status_solver = solver.ultimo_status
+            estado.problema = solver.ultimo_problema
+            if resultado is None:
+                estado.fase = 'sin_solucion'
+                estado.motivo = ('INFEASIBLE' if estado.status_solver == pywraplp.Solver.INFEASIBLE
+                                 else f'Sin solución utilizable; status={estado.status_solver}')
+                if estado.status_solver not in (None, pywraplp.Solver.INFEASIBLE):
+                    raise RuntimeError(estado.motivo)
+                return None
 
-        # 7. Traducir posiciones a LP
-        pas = AdaptadorLP.traducir(self._market.positions_open)
-        tickets = [t for t, _ in pas]
-        posiciones_lp = [p for _, p in pas]
+            problema, res = resultado
+            estado.problema, estado.resultado = problema, res
+            estado.motivo = ('OPTIMAL' if estado.status_solver == pywraplp.Solver.OPTIMAL
+                             else 'FEASIBLE' if estado.status_solver == pywraplp.Solver.FEASIBLE
+                             else f'Solución del proveedor; status={estado.status_solver}')
+            estado.eq_acierto_k1 = res.eq(1, 'a')
+            estado.eq_fallo_k1 = res.eq(1, 'f')
 
+            # La captura anterior a k=0 siempre existe, incluso sin dibujar.
+            # Los futuros observados solo entran aquí, en la vista opcional.
+            if self._debug:
+                estado.fase = 'visualizacion'
+                PredictorDrawing().draw(
+                    historial=estado.historial, precio_actual=estado.precio_actual,
+                    precios_acierto=estado.precios_acierto,
+                    precios_reales=self._candles[instante + 1:instante + 1 + self._n_horizonte],
+                    instante=instante,
+                )
+                ForexDrawing().draw(problema, res, titulo=f'Instante i={instante} — Solver y posiciones')
 
-        # Gráfica 1: historial + predicción + reales. Problema que se va a resolver
-        # Esta linea es TRUCO, porque conoce los precsios futuros reales, que en la vida real no se conocen. Solo para depuración y análisis.
-        precios_reales_futuros = self._candles[instante + 1: instante + 1 + self._n_horizonte]
-        PredictorDrawing().draw(
-            historial=historial,
-            precio_actual=precio_actual,
-            precios_acierto=estado.precios_acierto,
-            precios_reales=precios_reales_futuros,
-            instante=instante,
-        )
+            estado.fase = 'aplicacion'
+            self._aplicar_decisiones_k0(res, tickets, precio_actual, timestamp, estado.operaciones)
+            estado.fase = 'valoracion_posterior'
+        except Exception as exc:
+            # Registrar y volver a lanzar: no ocultar entradas inválidas,
+            # errores del backend ni una aplicación solo parcialmente realizada.
+            estado.error = f'{type(exc).__name__}: {exc}'
+            estado.motivo = f'Error en {estado.fase}'
+            estado.fase = 'error'
+            if solver is not None:
+                estado.status_solver = solver.ultimo_status
+                estado.problema = estado.problema or solver.ultimo_problema
+            raise
+        finally:
+            estado.bn_al_cerrar = self._market.bn_acumulado - bn_inicial
+            estado.bn_acumulado_despues = float(self._market.bn_acumulado)
+            estado.posiciones_despues = deepcopy(self._market.positions_open)
+            try:
+                mag_despues = self._market.magnitudes(precio_actual)
+                estado.pl_despues_operar = mag_despues.pl
+                estado.eq_despues_operar = mag_despues.eq
+            except Exception as exc:
+                detalle = f'{type(exc).__name__}: {exc}'
+                estado.error = (f'{estado.error}; valoración posterior: {detalle}'
+                                if estado.error else detalle)
+                estado.motivo = 'Error en valoracion_posterior'
+                estado.fase = 'error'
+                raise
 
-        # 8. Resolver modelo LP
-        solver = DifferencesSolver(
-            spread=self._spread,
-            estrategia=self._estrategia,
-            solver_name=self._solver_name,
-            lots_max=self._lots_max,
-            pip_size=self._pip_size,
-        )
-        solver.set_precio_inicial(precio_actual)
-        solver.set_precios(precios_acierto, precios_fallo)
-        solver.add_posiciones_pasadas(posiciones_lp)
-
-        resultado = solver.solve(
-            trayectoria_acierto=trayectoria_acierto,
-            trayectoria_fallo=trayectoria_fallo,
-            bn_acumulado=mag.bn_acumulado,
-            verbose=True,
-        )
-        if resultado is None:
-            return None
-
-        problema, res = resultado
-
-
-        # Gráfica 2: Solucion del solver justo ahora, antes de aplicar decisiones k=0
-        ForexDrawing().draw(
-            problema=problema,
-            solucion=res,
-            titulo=f'Instante k={instante} — Solver y posiciones',
-        )
-
-        # 9. Aplicar decisiones k=0, midiendo el beneficio neto generado por los cierres ejecutados en este ciclo
-        bn_k0 = self._aplicar_decisiones_k0(res, tickets, precio_actual, timestamp)
-
-        # 9.1. Magnitudes del mercado en k=0, después de operar
-        magnitudes_despues = self._market.magnitudes(precio_actual)
-        estado.pl_despues_operar = magnitudes_despues.pl
-        estado.eq_despues_operar = magnitudes_despues.eq
-        estado.bn_al_cerrar = bn_k0
-
-        # 10. Enriquece el estado
-        estado.eq_acierto_k1 = res.eq(1, 'a');
-        estado.eq_fallo_k1 = res.eq(1, 'f');
-
-        # 11. Guardar el estado en la lista, y guarda el último estado
+        # Solo una aplicación y valoración completas pertenecen a estados.
+        estado.fase = 'ejecutado'
         self._estados.append(estado)
         self._ultimo_estado = estado
-
-        # 12. Devolver todo para análisis y depuración
         return problema, res, estado
+
+    def _configuracion_debug(self) -> dict:
+        def parametros(objeto):
+            if objeto is None:
+                return None
+            valores = {}
+            for nombre, valor in vars(objeto).items():
+                if isinstance(valor, Enum):
+                    valores[nombre] = valor.name
+                elif isinstance(valor, (str, int, float, Decimal, bool, type(None))):
+                    valores[nombre] = valor
+                elif isinstance(valor, tuple) and all(isinstance(v, str) for v in valor):
+                    valores[nombre] = valor
+            return {'clase': type(objeto).__name__, 'parametros': valores}
+        return {
+            'predictor': parametros(self._predictor), 'estrategia': parametros(self._estrategia),
+            'trayectoria_acierto': parametros(self._trayectoria_acierto),
+            'trayectoria_fallo': parametros(self._trayectoria_fallo),
+            'n_horizonte': self._n_horizonte, 'spread': self._spread,
+            'lots_max': self._lots_max, 'pip_size': self._pip_size, 'solver': self._solver_name,
+        }
 
     # ------------------------------------------------------------------
     # Helpers privados
@@ -299,38 +323,76 @@ class ControladorMPC:
         return resultado
 
     def _aplicar_decisiones_k0(
-        self,
-        resultado: ResultadoSolver,
-        tickets: List[int],
-        precio: Price,
-        timestamp,
+        self, resultado: ResultadoSolver, tickets: List[int], precio: Price,
+        timestamp, operaciones: Optional[List[OperacionEjecutada]] = None,
     ) -> Decimal:
-        """
-        Aplica las decisiones k=0 del solver sobre el Market.
+        """Valida todo k=0 antes de mutar Market y registra solo efectos reales.
 
-        Returns
-        -------
-        Beneficio neto generado por los cierres ejecutados en este ciclo.
+        El DTO no tiene ticket: las previas conservan el orden del adaptador
+        y del solver. Se comprueba cantidad, lado y apertura de cada pareja.
+        El resto del horizonte nunca se convierte en órdenes pendientes.
         """
+        tolerancia = Decimal('1e-8')  # error numérico de lotes, no económico
+        def cantidad(valor):
+            if not isfinite(float(valor)) or valor < 0:
+                raise ValueError('Los lotes ejecutables deben ser finitos y no negativos.')
+            return Decimal(str(round(valor, 10)))
+
+        abiertas = {p.ticket: p for p in self._market.positions_open}
+        previas = [p for p in resultado.posiciones if p.instante_apertura == -1]
+        if len(set(tickets)) != len(tickets) or len(previas) != len(tickets):
+            raise ValueError('Correspondencia de tickets y posiciones previas inválida.')
+        acciones = []
+        mapa = {}
+        lados_raiz = set()
+        for p, ticket in zip(previas, tickets):
+            real = abiertas.get(ticket)
+            if real is None:
+                raise ValueError(f'Ticket previo inexistente: {ticket}')
+            tipo = 'compra' if isinstance(real, Buy) else 'venta'
+            if (p.tipo != tipo or p.precio_apertura != real.open
+                    or abs(cantidad(p.lotes_apertura) - real.lots_open) > tolerancia):
+                raise ValueError(f'La posición LP no corresponde al ticket {ticket}.')
+            mapa[id(p)] = ticket
+
+        for p in resultado.posiciones:
+            if p.instante_apertura == 0:
+                lots = cantidad(p.lotes_apertura)
+                if p.tipo not in ('compra', 'venta') or p.escenario_apertura is not None:
+                    raise ValueError('Apertura k=0 inválida.')
+                if p.tipo in lados_raiz:
+                    raise ValueError('Apertura k=0 duplicada para el mismo lado.')
+                lados_raiz.add(p.tipo)
+                apertura = precio.ask if p.tipo == 'compra' else precio.bid
+                if p.precio_apertura != apertura or lots > Decimal(str(self._lots_max)) + tolerancia:
+                    raise ValueError('Precio o volumen de apertura k=0 inválido.')
+                if any(c.instante == 0 for c in p.cierres):
+                    raise ValueError('Una apertura nueva no admite cierre simultáneo k=0.')
+                if lots > Decimal('1e-9'):
+                    acciones.append(('abrir', p.tipo, None, lots))
+            elif p.instante_apertura == -1:
+                ticket = mapa[id(p)]
+                real = abiertas[ticket]
+                cierres = [c for c in p.cierres if c.instante == 0]
+                cantidades = [cantidad(c.lotes) for c in cierres]
+                total = sum(cantidades, Decimal(0))
+                if total > real.lots_open:
+                    raise ValueError(f'Cierre excesivo para ticket {ticket}.')
+                for cierre, lots in zip(cierres, cantidades):
+                    if cierre.escenario is not None or cierre.precio_cierre != real.close_price(precio):
+                        raise ValueError(f'Precio o rama de cierre inválidos para ticket {ticket}.')
+                    if lots > 0:
+                        acciones.append(('cerrar', p.tipo, ticket, lots))
+
         bn_antes = self._market.bn_acumulado
-        idx_past = 0
-        for pos_res in resultado.posiciones:
-            if pos_res.instante_apertura == 0 and pos_res.lotes_apertura > 1e-9:
-                lots = Decimal(str(round(pos_res.lotes_apertura, 10)))
-                if pos_res.tipo == 'compra':
-                    self._market.open_buy(precio, lots, timestamp)
-                else:
-                    self._market.open_sell(precio, lots, timestamp)
-            elif pos_res.instante_apertura == -1:
-                if idx_past < len(tickets):
-                    ticket = tickets[idx_past]
-                    idx_past += 1
-                    for cierre in pos_res.cierres:
-                        if cierre.instante == 0:
-                            self._market.close_position(
-                                ticket,
-                                precio,
-                                timestamp,
-                                Decimal(str(round(cierre.lotes, 10))),
-                            )
+        for accion, tipo, ticket, lots in acciones:
+            if accion == 'abrir':
+                abrir = self._market.open_buy if tipo == 'compra' else self._market.open_sell
+                posicion = abrir(precio, lots, timestamp)
+                ticket, valor = posicion.ticket, posicion.open
+            else:
+                cierre = self._market.close_position(ticket, precio, timestamp, lots)
+                valor = cierre.close
+            if operaciones is not None:
+                operaciones.append(OperacionEjecutada(accion, ticket, tipo, lots, valor, timestamp))
         return self._market.bn_acumulado - bn_antes
